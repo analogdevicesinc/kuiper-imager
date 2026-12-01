@@ -1,0 +1,21 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, no leading 'v', e.g. 2.0.0-a.1
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build + package
+    uses: ./.github/workflows/_build.yml
+    with:
+      retention-days: 7
+      run-linux-build: false
+      release-version: ${{ inputs.version }}
