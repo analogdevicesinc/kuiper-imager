@@ -17,6 +17,16 @@ on:
         type: boolean
         default: true
         required: false
+      release-version:
+        description: >-
+          Release version, with any leading 'v' already stripped (e.g.
+          2.0.0-a.1). When set (the release caller), it is stamped into the top
+          debian/changelog stanza so the built .deb carries it; any '-' is
+          normalized to Debian '~', which sorts a pre-release *before* the final
+          release. Empty in dev CI, which keeps the committed changelog version.
+        type: string
+        default: ''
+        required: false
 
 permissions:
   contents: read
@@ -120,6 +130,34 @@ jobs:
           ./dist/kli.exe version
           ./dist/kli.exe list-drives
 
+      - name: Bundle third-party license texts
+        shell: pwsh
+        run: |
+          $lic = "dist/licenses"
+          New-Item -ItemType Directory -Force $lic | Out-Null
+          Copy-Item LICENSE "$lic/LICENSE-kuiper-imager.txt"
+          Copy-Item NOTICE  "$lic/NOTICE.txt"
+          $share = "build-ci/vcpkg_installed/x64-windows/share"
+          foreach ($port in @("curl", "openssl", "libarchive")) {
+            $c = Join-Path $share "$port/copyright"
+            if (Test-Path $c) {
+              Copy-Item $c "$lic/$port-copyright.txt"
+            } else {
+              throw "Missing vcpkg copyright for $port at $c"
+            }
+          }
+          @"
+          Qt 6 (Core, Gui, Widgets, Concurrent, Network) is used under the GNU
+          Lesser General Public License v3.0 (LGPL-3.0). The Qt libraries are
+          dynamically linked and the Qt DLLs shipped in this bundle may be
+          replaced by the user, which satisfies the LGPL-3.0 relink requirement.
+
+          Full license texts:
+            LGPL-3.0: https://www.gnu.org/licenses/lgpl-3.0.txt
+            GPL-3.0:  https://www.gnu.org/licenses/gpl-3.0.txt
+          Source: https://www.qt.io/
+          "@ | Set-Content -Encoding utf8 "$lic/Qt-LGPL-3.0-NOTICE.txt"
+
       - name: Upload Windows bundle
         uses: actions/upload-artifact@v7
         with:
@@ -155,6 +193,17 @@ jobs:
             git
           mk-build-deps --install --remove \
             --tool 'apt-get -y --no-install-recommends' debian/control
+
+      - name: Stamp release version into the changelog
+        if: inputs.release-version != ''
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          deb_ver="${RELEASE_VERSION//-/\~}"
+          sed -i "0,/^kuiper-imager (/ s/^kuiper-imager ([^)]*)/kuiper-imager (${deb_ver})/" debian/changelog
+          echo "Changelog top stanza is now:"
+          head -n 1 debian/changelog
 
       - name: Build binary packages (dpkg-buildpackage)
         run: dpkg-buildpackage -us -uc -b
